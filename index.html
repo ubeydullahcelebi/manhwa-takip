@@ -6,7 +6,7 @@
 <meta name="theme-color" media="(prefers-color-scheme:light)" content="#f6f6f7">
 <meta name="theme-color" media="(prefers-color-scheme:dark)" content="#111113">
 <!-- Yalnızca bu sayfanın kendi kodu çalışır. Aşağıdaki script değişirse sha256 değeri yenilenmeli, yoksa site açılmaz: README'ye bak. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zi5Vbacjiim60ZYTJTBcWduJkpfhnW4fMwyvEGsuP8M='; style-src 'unsafe-inline'; img-src 'self' data: https://kitsu.app https://media.kitsu.app; connect-src 'self' https://kitsu.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ELJfkJAaAPHG5CVR7bfSQ2FO+NeFH/GjQonATmCndCk='; style-src 'unsafe-inline'; img-src 'self' data: https://cdn.mangabaka.dev https://kitsu.app https://media.kitsu.app; connect-src 'self' https://api.mangabaka.org https://kitsu.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="robots" content="noindex, nofollow">
 <meta name="apple-mobile-web-app-title" content="Manhwa">
@@ -304,7 +304,7 @@ textarea{resize:vertical}
       <div id="grid"></div>
       <div id="expstate" class="state" role="status"></div>
       <button class="btn" id="more" hidden>Daha fazla göster</button>
-      <p class="src">Katalog bilgileri <a href="https://kitsu.app" target="_blank" rel="noopener">Kitsu</a>'dan gelir.</p>
+      <p class="src">Katalog bilgileri <a href="https://mangabaka.org" target="_blank" rel="noopener">MangaBaka</a>'dan (<a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a>) ve <a href="https://kitsu.app" target="_blank" rel="noopener">Kitsu</a>'dan gelir.</p>
     </section>
     <section id="stats" hidden></section>
   </main>
@@ -358,7 +358,7 @@ if (top !== self) { document.documentElement.textContent = ""; throw new Error("
 const $ = id => document.getElementById(id);
 const KEY = "manhwa-takip-v1";
 const STATUS = {reading:"Okuyorum", planned:"Okuyacağım", done:"Bitirdim", paused:"Ara verdim", dropped:"Bıraktım"};
-const PUB = {current:"Devam ediyor", finished:"Tamamlandı", upcoming:"Yakında", unreleased:"Henüz çıkmadı"};
+const PUB = {current:"Devam ediyor", finished:"Tamamlandı", upcoming:"Yakında", unreleased:"Henüz çıkmadı", hiatus:"Ara verildi", cancelled:"Yarıda kaldı"};
 const GENRES = {action:"Aksiyon", adventure:"Macera", comedy:"Komedi", drama:"Dram", fantasy:"Fantastik", horror:"Korku", isekai:"Isekai", "martial-arts":"Dövüş sanatları", mystery:"Gizem", psychological:"Psikolojik", romance:"Romantik", "school-life":"Okul hayatı", "science-fiction":"Bilim kurgu", "slice-of-life":"Günlük yaşam", sports:"Spor", supernatural:"Doğaüstü", thriller:"Gerilim"};
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => "&#" + c.charCodeAt(0) + ";");
@@ -514,15 +514,58 @@ $("chips").onclick = ev => { const b = ev.target.closest("button"); if (b) { fil
 $("libstate").onclick = ev => { if (ev.target.dataset.go) show("exp"); };
 $("libq").oninput = $("libsort").onchange = () => { order = null; renderLib(); };
 
-/* ---------- Kitsu kataloğu ---------- */
+/* ---------- katalog: önce MangaBaka, o yanıt vermezse Kitsu ---------- */
+const noNet = () => new Error(navigator.onLine ? "Kataloğa ulaşılamadı. Biraz sonra yeniden dene." : "İnternet bağlantın yok. Kitaplığın çevrimdışıyken de çalışır.");
+async function baka(path, params) {
+  let r;
+  try { r = await fetch("https://api.mangabaka.org/v1/series/" + path + "?" + new URLSearchParams(params)); } catch { throw noNet(); }
+  const j = await r.json().catch(() => null);
+  if (!r.ok || !Array.isArray(j?.data)) { console.warn("MangaBaka", r.status); throw new Error("Katalog şu an yanıt vermiyor. Biraz sonra yeniden dene."); }
+  return {next:!!j.pagination?.next, items:j.data.filter(m => m?.id && m.title).map(fromBaka)};
+}
+const BGENRE = {"science-fiction":"sci-fi"}, bakaGenre = g => BGENRE[g] || g.replace(/-/g, "_");
+const BPUB = {releasing:"current", completed:"finished", unknown:""};
+const LATIN = /^[\u0000-\u024f\u2010-\u2026]+$/;
+function fromBaka(m) {
+  const kitsu = "ki-" + m.source?.kitsu?.id, start = m.published?.start_date || "";
+  const names = [...new Set([m.native_title, m.romanized_title, ...Object.values(m.secondary_titles || {}).flat().map(t => t?.title)])].filter(t => t && t !== m.title);
+  const has = new Set([...(m.genres || []), ...(m.tags || [])].map(g => String(g).toLowerCase()));
+  // Kitaplığa eskiden Kitsu'dan eklenen seri iki kez görünmesin.
+  return {id:lib.has(kitsu) ? kitsu : "mb-" + m.id, title:m.title, names, alt:names.filter(t => t === m.native_title || LATIN.test(t)).slice(0, 8).join(" / "),
+    cover:webUrl(m.cover?.x350?.x1 || m.cover?.x250?.x1), pub:BPUB[m.status] ?? String(m.status || ""), desc:String(m.description || "").replace(/<[^>]*>/g, "").trim(),
+    genres:Object.keys(GENRES).filter(g => has.has(bakaGenre(g))), avg:Math.round(m.rating) || null, year:parseInt(start) || m.year || null,
+    start:/^\d{4}-\d\d-\d\d$/.test(start) ? start : "", total:m.status === "completed" ? num(m.total_chapters) || null : null};
+}
+function bakaSearch({q, genre, pub, sort, year}, page) {
+  const p = [["page", page + 1], ["limit", PAGE], ["content_rating", "safe"], ["content_rating", "suggestive"], ["type", "manhwa"]];
+  // Adıyla aranınca Çin ve Batı yapımı webtoonlar da bulunur.
+  if (q) p.push(["q", q], ["type", "manhua"], ["type", "oel"]);
+  if (genre) p.push(genre === "isekai" ? ["tag", "isekai"] : ["genre", bakaGenre(genre)]);
+  if (pub) p.push(["status", pub === "current" ? "releasing" : "completed"]);
+  if (!q || sort !== "-userCount") p.push(["sort_by", {"-userCount":"popularity_asc", "-averageRating":"score_desc", "-startDate":"published_start_date_desc"}[sort]]);
+  const [from, to = from] = year.split("..");
+  if (year) p.push(["published_start_date_lower", from + "-01-01"]);
+  // Daha çıkmamış seriler "En yeni"nin başını doldurmasın.
+  if (year || sort === "-startDate") p.push(["published_start_date_upper", [dayKey(), (to || "9999") + "-12-31"].sort()[0]]);
+  return baka("search", p);
+}
+function kitsuSearch({q, genre, pub, sort, year}, page) {
+  const p = {"filter[subtype]":q ? "manhwa,manhua,oel" : "manhwa", "page[limit]":PAGE, "page[offset]":page * PAGE};
+  if (q) p["filter[text]"] = q;
+  if (genre) p["filter[categories]"] = genre;
+  if (year) p["filter[year]"] = year;
+  if (pub) p["filter[status]"] = pub;
+  if (!q || sort !== "-userCount") p.sort = sort; // aramada varsayılan: en iyi eşleşme
+  return api(p);
+}
 const FIELDS = "canonicalTitle,titles,posterImage,status,chapterCount,averageRating,description,startDate,categories";
 async function api(params) {
   let r;
   try {
     r = await fetch("https://kitsu.app/api/edge/manga?" + new URLSearchParams({...params, "fields[manga]":FIELDS, include:"categories", "fields[categories]":"slug"}), {headers:{Accept:"application/vnd.api+json"}});
-  } catch { throw new Error(navigator.onLine ? "Kitsu'ya ulaşılamadı. Biraz sonra yeniden dene." : "İnternet bağlantın yok. Kitaplığın çevrimdışıyken de çalışır."); }
+  } catch { throw noNet(); }
   const j = await r.json().catch(() => null);
-  if (!r.ok || !Array.isArray(j?.data)) { console.error(r.status, j); throw new Error("Kitsu şu an yanıt vermiyor. Biraz sonra yeniden dene."); }
+  if (!r.ok || !Array.isArray(j?.data)) { console.error(r.status, j); throw new Error("Katalog şu an yanıt vermiyor. Biraz sonra yeniden dene."); }
   const slug = new Map((j.included || []).map(c => [c.id, c.attributes.slug]));
   return {next:j.links?.next, items:j.data.map(m => fromApi(m, slug))};
 }
@@ -535,25 +578,24 @@ function fromApi({id, attributes:a, relationships:rel}, slug) {
     total:a.status === "finished" ? a.chapterCount || null : null};
 }
 const PAGE = 20; // Kitsu'nun izin verdiği en yüksek sayfa boyu
-let found = new Map(), offset = 0, seq = 0;
+let found = new Map(), page = 0, source = bakaSearch, seq = 0;
 async function search(reset) {
   const my = ++seq, st = $("expstate");
-  if (reset) { offset = 0; found.clear(); $("grid").innerHTML = ""; }
-  const q = $("q").value.trim(), genre = $("genre").value, pub = $("pub").value, sort = $("sort").value;
-  const p = {"filter[subtype]":"manhwa", "page[limit]":PAGE, "page[offset]":offset};
-  if (q) p["filter[text]"] = q;
-  if (genre) p["filter[categories]"] = genre;
-  if ($("year").value) p["filter[year]"] = $("year").value;
-  if (pub) p["filter[status]"] = pub;
-  if (!q || sort !== "-userCount") p.sort = sort; // aramada varsayılan: en iyi eşleşme
+  if (reset) { page = 0; source = bakaSearch; found.clear(); $("grid").innerHTML = ""; }
+  const f = {q:$("q").value.trim(), genre:$("genre").value, pub:$("pub").value, sort:$("sort").value, year:$("year").value};
   st.hidden = false; st.textContent = "Yükleniyor…"; $("more").hidden = true;
   try {
-    const d = await api(p);
+    let d = await source(f, page).catch(e => { if (page || source === kitsuSearch) throw e; });
     if (my !== seq) return;
-    offset += PAGE;
+    if (!d || (!page && f.q && !d.items.length)) {
+      d = await kitsuSearch(f, page).catch(e => { if (!d) throw e; return d; });
+      if (my !== seq) return;
+      source = kitsuSearch;
+    }
+    page++;
     const fresh = d.items.filter(m => !found.has(m.id));
     fresh.forEach(m => found.set(m.id, m));
-    $("grid").insertAdjacentHTML("beforeend", fresh.map(card).join(""));
+    $("grid").insertAdjacentHTML("beforeend", fresh.map(m => card(m, f.q)).join(""));
     st.hidden = found.size > 0;
     if (!found.size) st.innerHTML = `<h2>Sonuç yok</h2><p>İngilizce ya da Korece adıyla da dene. Katalogda yoksa kendin ekleyebilirsin.</p><button class="btn" data-manual>Elle ekle</button>`;
     $("more").hidden = !d.next;
@@ -566,10 +608,16 @@ async function search(reset) {
 const when = m => m.start && m.year >= new Date().getFullYear() - 1 ? new Date(m.start + "T12:00").toLocaleDateString("tr-TR", {month:"short", year:"numeric"}) : m.year;
 const badge = m => { const e = lib.get(m.id); return !e ? "+" : e.ch ? fmt(e.ch) : "✓"; };
 const addLabel = m => { const e = lib.get(m.id); return !e ? "kitaplığına ekle" : e.ch ? fmt(e.ch) + ". bölümdesin" : STATUS[e.status]; };
-function card(m) {
+// Seri başka bir adıyla bulunduysa o adı da göster, yoksa yanlış sonuç sanılır.
+function otherName(m, q) {
+  const k = fold(q).replace(/[^\p{L}\p{N}]+/gu, " ").trim(), flat = t => fold(t).replace(/[^\p{L}\p{N}]+/gu, " ");
+  return !k || flat(m.title).includes(k) ? "" : (m.names || []).find(t => flat(t).trim() === k) || (m.names || []).find(t => flat(t).includes(k)) || "";
+}
+function card(m, q = "") {
+  const other = otherName(m, q);
   return `<article class="card" data-id="${esc(m.id)}" data-letter="${letter(m)}">
     <button class="open" aria-label="${esc(m.title)}: ${esc(addLabel(m))}"><span class="pw">${coverHtml(m)}<span class="badge ${lib.has(m.id) ? "in" : ""}">${esc(badge(m))}</span></span><span class="name">${esc(m.title)}</span>
-    <span class="meta">${[when(m), m.avg ? "%" + m.avg : ""].filter(Boolean).map(esc).join(" · ")}</span></button></article>`;
+    ${other ? `<span class="meta">Diğer adı: ${esc(other)}</span>` : ""}<span class="meta">${[when(m), m.avg ? "%" + m.avg : ""].filter(Boolean).map(esc).join(" · ")}</span></button></article>`;
 }
 $("grid").onclick = ev => {
   if (!ev.target.closest("button")) return;
@@ -593,18 +641,18 @@ $("genre").insertAdjacentHTML("beforeend", Object.entries(GENRES).sort((a, b) =>
 // Günde bir kez kitaplıktakilerin yayın durumunu ve toplam bölümünü tazele.
 async function sync() {
   const K = KEY + "-sync";
-  const ids = [...lib.keys()].filter(i => i.startsWith("ki-")).map(i => i.slice(3));
-  const missing = ids.some(i => !lib.get("ki-" + i).genres);
+  const ids = [...lib.keys()].filter(i => /^(ki|mb)-\d+$/.test(i)), of = k => ids.filter(i => i.startsWith(k)).map(i => i.slice(3));
+  const missing = ids.some(i => !lib.get(i).genres);
   if (!ids.length || (!missing && Date.now() - (+localStorage.getItem(K) || 0) < 864e5)) return;
+  const mb = of("mb-"), ki = of("ki-"), jobs = [];
+  for (let i = 0; i < mb.length; i += 50) { const part = mb.slice(i, i + 50); jobs.push(() => baka("batch", part.map(n => ["id", n]))); }
+  for (let i = 0; i < ki.length; i += PAGE) { const part = ki.slice(i, i + PAGE); jobs.push(() => api({"filter[id]":part.join(), "page[limit]":PAGE})); }
   try {
-    for (let i = 0; i < ids.length; i += PAGE) {
-      const d = await api({"filter[id]":ids.slice(i, i + PAGE).join(), "page[limit]":PAGE});
-      for (const m of d.items) {
-        const e = lib.get(m.id);
-        if (e) lib.set(m.id, {...e, ...m, total:m.total || e.total});
-      }
+    for (const job of jobs) for (const {names, ...m} of (await job()).items) {
+      const e = lib.get(m.id);
+      if (e) lib.set(m.id, {...e, ...m, total:m.total || e.total});
     }
-    for (const i of ids) { const e = lib.get("ki-" + i); if (e) e.genres ??= []; }
+    for (const i of ids) { const e = lib.get(i); if (e) e.genres ??= []; }
     if (persist()) localStorage.setItem(K, Date.now());
     refresh();
   } catch (e) { console.warn("Kitaplık tazelenemedi:", e.message); }
@@ -784,7 +832,7 @@ async function idToken(who) {
   if (j.refresh_token && j.refresh_token !== who.refresh && user === who) { who.refresh = j.refresh_token; localStorage.setItem(USERKEY, JSON.stringify(who)); }
   return token.id;
 }
-// Açıklama ve türler Kitsu'dan yeniden geldiği için buluta yazılmaz.
+// Açıklama ve türler katalogdan yeniden geldiği için buluta yazılmaz.
 const pack = () => JSON.stringify({
   items:[...lib.values()].sort((a, b) => a.id < b.id ? -1 : 1).map(({desc, genres, ...e}) => e),
   dead:Object.fromEntries(Object.entries(dead).sort(([a], [b]) => a < b ? -1 : 1))

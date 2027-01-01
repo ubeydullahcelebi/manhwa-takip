@@ -2,7 +2,7 @@
 
 Okuduğum manhwaları ve kaldığım bölümü takip ettiğim site. Telefonda ana ekrana eklenince uygulama gibi açılır.
 
-Giriş yapılınca liste Firebase'de saklanır ve yalnızca sahibinin hesabı okuyup yazabilir. Yeni hesap açma kapalıdır. Katalog bilgileri [Kitsu](https://kitsu.app)'dan gelir.
+Giriş yapılınca liste Firebase'de saklanır ve yalnızca sahibinin hesabı okuyup yazabilir. Yeni hesap açma kapalıdır. Katalog bilgileri [MangaBaka](https://mangabaka.org)'dan gelir, o yanıt vermezse [Kitsu](https://kitsu.app) kullanılır.
 
 ## index.html değişirse
 
