@@ -128,6 +128,11 @@ label input,label select,label textarea{background:var(--bg);font-size:1rem;font
 .foot{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .foot .del{margin-right:auto}
 
+.accbox{padding:20px;display:grid;gap:14px}
+.accbox h2{font-size:1.25rem}
+#acc{width:min(420px,calc(100vw - 24px))}
+#accin{display:grid;gap:12px}
+#accerr{color:var(--red);font-weight:600}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:10px;padding:6px 8px 6px 16px;display:flex;align-items:center;gap:12px;width:max-content;max-width:calc(100vw - 32px);min-height:48px}
 #toast button{border:0;background:none;color:inherit;font-weight:700;text-decoration:underline;min-height:44px;padding:0 8px;white-space:nowrap}
 
@@ -153,7 +158,7 @@ label input,label select,label textarea{background:var(--bg);font-size:1rem;font
   .acts .plus{flex:1}
   #grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .bar input{flex-basis:100%}
-  .bar select{flex:1 1 30%;padding:8px 6px;font-size:.875rem}
+  .bar select{flex:1 1 45%;padding:8px 6px;font-size:.875rem}
   .top .cover{width:80px}
   .foot{gap:6px}
   .foot .btn{padding:0 11px}
@@ -171,6 +176,7 @@ label input,label select,label textarea{background:var(--bg);font-size:1rem;font
       <button data-view="stats">İstatistik</button>
     </nav>
     <div class="tools">
+      <button class="btn quiet" id="account" hidden>Giriş yap</button>
       <button class="btn quiet" id="manual">Elle ekle</button>
       <button class="btn quiet" id="export">Yedek al</button>
       <button class="btn quiet" id="import">Yedek yükle</button>
@@ -198,6 +204,7 @@ label input,label select,label textarea{background:var(--bg);font-size:1rem;font
       <div class="bar">
         <input type="search" id="q" placeholder="Manhwa ara, örneğin Solo Leveling" aria-label="Manhwa ara">
         <select id="genre" aria-label="Tür"><option value="">Tüm türler</option></select>
+        <select id="year" aria-label="Çıkış tarihi"><option value="">Tüm tarihler</option></select>
         <select id="pub" aria-label="Yayın durumu">
           <option value="">Yayın durumu</option>
           <option value="current">Devam ediyor</option>
@@ -245,6 +252,18 @@ label input,label select,label textarea{background:var(--bg);font-size:1rem;font
     </div>
   </form>
 </dialog>
+<dialog id="acc" aria-labelledby="acctitle">
+  <form id="accform" class="accbox">
+    <h2 id="acctitle">Giriş yap</h2>
+    <p class="meta" id="accinfo"></p>
+    <div id="accin">
+      <label>Mail adresin<input id="mail" type="email" autocomplete="username" required></label>
+      <label>Şifren<input id="pass" type="password" autocomplete="current-password" minlength="6" required></label>
+    </div>
+    <p id="accerr" role="alert" hidden></p>
+    <div class="foot" id="accout"></div>
+  </form>
+</dialog>
 <div id="toast" role="status" hidden><span></span><button>Geri al</button></div>
 
 <script>
@@ -288,20 +307,28 @@ function logRead(e, ch) {
   n ? log[k] = n : delete log[k];
   return log;
 }
-let lib = load();
+const DEADKEY = KEY + "-silinen";
+let lib = load(), dead = {};
+const loadDead = () => { try { dead = JSON.parse(localStorage.getItem(DEADKEY)) || {}; } catch { dead = {}; } };
+loadDead();
+// Silinenler de kaydedilir, yoksa eşitleme onları diğer cihazdan geri getirir.
+function put(id, e) {
+  if (e) { lib.set(id, {...e, updated:Date.now()}); delete dead[id]; }
+  else { lib.delete(id); dead[id] = Date.now(); }
+}
 function persist() {
-  try { localStorage.setItem(KEY, JSON.stringify([...lib.values()])); return true; }
+  try { localStorage.setItem(KEY, JSON.stringify([...lib.values()])); localStorage.setItem(DEADKEY, JSON.stringify(dead)); return true; }
   catch { toast("Kaydedilemedi. Tarayıcı bu sayfanın veri saklamasına izin vermiyor."); return false; }
 }
 // Her değişiklik buradan geçer; "Geri al" önceki hâli geri koyar.
 function commit(id, next, msg) {
   const prev = lib.get(id);
-  next ? lib.set(id, {...next, updated:Date.now()}) : lib.delete(id);
-  const ok = persist();
+  put(id, next);
+  const ok = persist(); cloudSoon();
   refresh();
-  if (ok && msg) toast(msg, () => { prev ? lib.set(id, prev) : lib.delete(id); persist(); refresh(); });
+  if (ok && msg) toast(msg, () => { put(id, prev); persist(); cloudSoon(); refresh(); });
 }
-addEventListener("storage", e => { if (e.key === KEY) { lib = load(); refresh(); } });
+addEventListener("storage", e => { if (e.key === KEY || e.key === DEADKEY) { lib = load(); loadDead(); refresh(); } });
 
 let toastTimer;
 function toast(msg, undo) {
@@ -410,7 +437,7 @@ function fromApi({id, attributes:a, relationships:rel}, slug) {
   return {id:"ki-" + id, title, alt:[...new Set(Object.values(t))].filter(x => x && x !== title).join(" / "),
     cover:webUrl(a.posterImage?.medium || a.posterImage?.small || a.posterImage?.original), pub:a.status || "", desc:String(a.description || "").trim(),
     genres:[...new Set((rel?.categories?.data || []).map(c => slug.get(c.id)))].filter(g => Object.hasOwn(GENRES, g)),
-    avg:Math.round(a.averageRating) || null, year:parseInt(a.startDate) || null,
+    avg:Math.round(a.averageRating) || null, year:parseInt(a.startDate) || null, start:a.startDate || "",
     total:a.status === "finished" ? a.chapterCount || null : null};
 }
 const PAGE = 20; // Kitsu'nun izin verdiği en yüksek sayfa boyu
@@ -422,6 +449,7 @@ async function search(reset) {
   const p = {"filter[subtype]":"manhwa", "page[limit]":PAGE, "page[offset]":offset};
   if (q) p["filter[text]"] = q;
   if (genre) p["filter[categories]"] = genre;
+  if ($("year").value) p["filter[year]"] = $("year").value;
   if (pub) p["filter[status]"] = pub;
   if (!q || sort !== "-userCount") p.sort = sort; // aramada varsayılan: en iyi eşleşme
   st.hidden = false; st.textContent = "Yükleniyor…"; $("more").hidden = true;
@@ -440,11 +468,13 @@ async function search(reset) {
     st.innerHTML = `<h2>Katalog yüklenemedi</h2><p>${esc(e.message)}</p><button class="btn" data-retry>Yeniden dene</button>`;
   }
 }
+// Son iki yılın serilerinde ayı da göster.
+const when = m => m.start && m.year >= new Date().getFullYear() - 1 ? new Date(m.start + "T12:00").toLocaleDateString("tr-TR", {month:"short", year:"numeric"}) : m.year;
 const addLabel = m => { const e = lib.get(m.id); return !e ? "Ekle" : e.ch ? fmt(e.ch) + ". bölümdesin" : STATUS[e.status]; };
 function card(m) {
   return `<article class="card" data-id="${esc(m.id)}" data-letter="${letter(m)}">
     <button class="open">${coverHtml(m)}<span class="name">${esc(m.title)}</span></button>
-    <p class="meta">${[m.year, PUB[m.pub], m.avg ? "%" + m.avg : ""].filter(Boolean).map(esc).join(", ")}</p>
+    <p class="meta">${[when(m), PUB[m.pub], m.avg ? "%" + m.avg : ""].filter(Boolean).map(esc).join(", ")}</p>
     <button class="btn ${lib.has(m.id) ? "in" : ""}" data-add>${esc(addLabel(m))}</button></article>`;
 }
 $("grid").onclick = ev => {
@@ -456,6 +486,13 @@ $("expstate").onclick = ev => { if ("retry" in ev.target.dataset) search(!found.
 $("more").onclick = () => search(false);
 let typing;
 $("q").oninput = () => { clearTimeout(typing); typing = setTimeout(() => search(true), 600); };
+{
+  const y = new Date().getFullYear(), opt = (v, t) => `<option value="${v}">${t}</option>`;
+  $("year").insertAdjacentHTML("beforeend", opt(`${y - 1}..${y}`, "Yeni çıkanlar") + opt(`${y - 2}..${y}`, "Son 3 yıl") + opt(`${y - 4}..${y}`, "Son 5 yıl") +
+    Array.from({length:y - 2009}, (_, i) => opt(y - i, y - i)).join("") + opt("2000..2009", "2000–2009") + opt("1950..1999", "2000 öncesi"));
+  // "Yeni çıkanlar" seçilince en yeniler üstte gelsin.
+  $("year").onchange = () => { if ($("year").selectedIndex === 1) $("sort").value = "-startDate"; clearTimeout(typing); search(true); };
+}
 ["genre", "pub", "sort"].forEach(i => $(i).onchange = () => { clearTimeout(typing); search(true); });
 $("genre").insertAdjacentHTML("beforeend", Object.entries(GENRES).sort((a, b) => a[1].localeCompare(b[1], "tr")).map(([k, v]) => `<option value="${k}">${v}</option>`).join(""));
 
@@ -547,9 +584,9 @@ $("file").onchange = async () => {
   const before = new Map(lib);
   let n = 0;
   // Aynı manhwa iki yerde de varsa en son değiştirilen kalır.
-  for (const e of items) if (!lib.has(e.id) || e.updated > lib.get(e.id).updated) { lib.set(e.id, e); n++; }
-  const ok = persist(); refresh();
-  if (ok) n ? toast(`Yedekten ${n} manhwa yüklendi.`, () => { lib = before; persist(); refresh(); }) : toast("Yedektekilerin hepsi zaten güncel.");
+  for (const e of items) if (!lib.has(e.id) || e.updated > lib.get(e.id).updated) { put(e.id, e); n++; }
+  const ok = persist(); cloudSoon(); refresh();
+  if (ok) n ? toast(`Yedekten ${n} manhwa yüklendi.`, () => { for (const e of items) if (lib.get(e.id) !== before.get(e.id)) put(e.id, before.get(e.id)); persist(); cloudSoon(); refresh(); }) : toast("Yedektekilerin hepsi zaten güncel.");
 };
 
 /* ---------- istatistik ---------- */
@@ -610,6 +647,138 @@ const tip = ev => {
 };
 $("stats").addEventListener("pointerover", tip); $("stats").addEventListener("focusin", tip);
 
+/* ---------- hesap ve eşitleme (Firebase) ---------- */
+// Bu iki değer gizli değildir. Verileri Firestore kuralları korur: herkes yalnızca kendi kaydını görür.
+const CLOUD = {key:"", project:""};
+const USERKEY = KEY + "-hesap";
+let user = null, token = null, lastSync = 0, syncErr = "";
+try { user = JSON.parse(localStorage.getItem(USERKEY)); } catch {}
+const ERR = {
+  EMAIL_EXISTS:"Bu mail ile zaten bir hesap var. Giriş yap'a bas.", INVALID_LOGIN_CREDENTIALS:"Mail ya da şifre yanlış.",
+  INVALID_PASSWORD:"Mail ya da şifre yanlış.", EMAIL_NOT_FOUND:"Mail ya da şifre yanlış.", INVALID_EMAIL:"Mail adresi geçerli görünmüyor.",
+  WEAK_PASSWORD:"Şifre en az 6 karakter olmalı.", TOO_MANY_ATTEMPTS_TRY_LATER:"Çok fazla deneme oldu. Biraz sonra yeniden dene.", USER_DISABLED:"Bu hesap kapatılmış."
+};
+async function post(url, body) {
+  let r;
+  try { r = await fetch(url + "?key=" + CLOUD.key, {method:"POST", body}); }
+  catch { throw new Error("İnternete ulaşılamadı. Bağlantını kontrol edip yeniden dene."); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const code = String(j.error?.message || "").split(" ")[0]; throw Object.assign(new Error(ERR[code] || "İşlem tamamlanamadı. Biraz sonra yeniden dene."), {code}); }
+  return j;
+}
+const auth = (what, data) => post("https://identitytoolkit.googleapis.com/v1/accounts:" + what, new Blob([JSON.stringify(data)], {type:"application/json"}));
+function setUser(u) {
+  user = u; token = null; lastSync = 0; syncErr = "";
+  u ? localStorage.setItem(USERKEY, JSON.stringify(u)) : localStorage.removeItem(USERKEY);
+}
+async function idToken(who) {
+  if (token && token.uid === who.uid && token.until > Date.now()) return token.id;
+  const j = await post("https://securetoken.googleapis.com/v1/token", new URLSearchParams({grant_type:"refresh_token", refresh_token:who.refresh}));
+  token = {uid:who.uid, id:j.id_token, until:Date.now() + (j.expires_in - 120) * 1000};
+  if (j.refresh_token && j.refresh_token !== who.refresh && user === who) { who.refresh = j.refresh_token; localStorage.setItem(USERKEY, JSON.stringify(who)); }
+  return token.id;
+}
+// Açıklama ve türler Kitsu'dan yeniden geldiği için buluta yazılmaz.
+const pack = () => JSON.stringify({
+  items:[...lib.values()].sort((a, b) => a.id < b.id ? -1 : 1).map(({desc, genres, ...e}) => e),
+  dead:Object.fromEntries(Object.entries(dead).sort(([a], [b]) => a < b ? -1 : 1))
+});
+// Her manhwada en son değiştirilen hâl kazanır.
+function merge(text) {
+  const {items = [], dead:gone = {}} = JSON.parse(text);
+  let changed = false;
+  for (const raw of items) {
+    const here = raw && lib.get(String(raw.id)), e = clean({...here, ...raw});
+    if (e && e.updated > Math.max(here?.updated ?? -1, dead[e.id] ?? -1)) { lib.set(e.id, e); delete dead[e.id]; changed = true; }
+  }
+  for (const [id, t] of Object.entries(gone)) {
+    if (!(t > (dead[id] || 0)) || lib.get(id)?.updated > t) continue;
+    lib.delete(id); dead[id] = t; changed = true;
+  }
+  return changed;
+}
+let busy = false, again = false, soon;
+function cloudSoon() { clearTimeout(soon); if (user) soon = setTimeout(cloudSync, 1200); }
+async function cloudSync() {
+  clearTimeout(soon);
+  const who = user;
+  if (!CLOUD.key || !who) return;
+  if (busy) { again = true; return; }
+  busy = true; syncErr = ""; drawAcc();
+  const url = `https://firestore.googleapis.com/v1/projects/${CLOUD.project}/databases/(default)/documents/users/${encodeURIComponent(who.uid)}`;
+  try {
+    for (let i = 0; ; i++) {
+      const headers = {Authorization:"Bearer " + await idToken(who), "Content-Type":"application/json"};
+      const got = await fetch(url, {headers, cache:"no-store"}), doc = got.status === 404 ? null : await got.json();
+      if (doc && !got.ok) throw new Error("okuma " + got.status);
+      if (user !== who) return;
+      const old = doc?.fields?.data?.stringValue;
+      if (old && merge(old)) { persist(); refresh(); sync(); }
+      const now = pack();
+      if (now === old) break;
+      // Bu arada başka cihaz yazdıysa üstüne yazma, baştan al.
+      const guard = doc ? "currentDocument.updateTime=" + encodeURIComponent(doc.updateTime) : "currentDocument.exists=false";
+      const put = await fetch(`${url}?updateMask.fieldPaths=data&${guard}`, {method:"PATCH", headers, body:JSON.stringify({fields:{data:{stringValue:now}}})});
+      if (put.ok) break;
+      if (i >= 3 || ![400, 409, 412].includes(put.status)) throw new Error("yazma " + put.status);
+    }
+    lastSync = Date.now();
+  } catch (e) {
+    console.warn("Eşitleme:", e);
+    if (user === who) {
+      if (["TOKEN_EXPIRED", "INVALID_REFRESH_TOKEN", "USER_NOT_FOUND", "USER_DISABLED"].includes(e.code)) { setUser(null); toast("Oturumun kapandı. Listen bu cihazda duruyor, yeniden giriş yap."); }
+      else syncErr = "Eşitlenemedi. Değişikliklerin bu cihazda duruyor, sonra yeniden denenecek.";
+    }
+  } finally {
+    busy = false; drawAcc();
+    if (again) { again = false; cloudSoon(); }
+  }
+}
+function drawAcc() {
+  $("account").hidden = !CLOUD.key;
+  $("account").textContent = user ? "Hesabım" : "Giriş yap";
+  $("acctitle").textContent = user ? "Hesabım" : "Giriş yap";
+  $("accin").hidden = !!user;
+  for (const i of ["mail", "pass"]) $(i).disabled = !!user;
+  $("accinfo").textContent = !user ? "Giriş yapınca listen hesabına kaydedilir ve bütün cihazlarında aynı olur."
+    : user.mail + ". " + (syncErr || (busy ? "Eşitleniyor…" : lastSync ? "Son eşitleme " + new Date(lastSync).toLocaleTimeString("tr-TR", {hour:"2-digit", minute:"2-digit"}) + "." : ""));
+  const mode = user ? "in" : "out";
+  if ($("accout").dataset.mode === mode) return;
+  $("accout").dataset.mode = mode;
+  $("accout").innerHTML = user
+    ? `<button type="button" class="btn quiet del" data-acc="out">Çıkış yap</button><button type="button" class="btn" data-acc="close">Kapat</button><button type="button" class="btn main" data-acc="sync">Şimdi eşitle</button>`
+    : `<button type="button" class="btn quiet" data-acc="reset">Şifremi unuttum</button><button type="button" class="btn" data-acc="new">Hesap aç</button><button class="btn main" data-acc="login">Giriş yap</button>`;
+}
+function accMsg(t) { $("accerr").textContent = t; $("accerr").hidden = !t; }
+async function enter(what) {
+  if (!$("accform").reportValidity()) return;
+  accMsg(""); $("accout").inert = true;
+  try {
+    const mail = $("mail").value.trim(), j = await auth(what, {email:mail, password:$("pass").value, returnSecureToken:true});
+    setUser({uid:j.localId, mail, refresh:j.refreshToken});
+    $("pass").value = ""; $("acc").close(); drawAcc();
+    await cloudSync();
+    toast(syncErr || "Giriş yapıldı, listen eşitlendi.");
+  } catch (e) { accMsg(e.message); }
+  finally { $("accout").inert = false; }
+}
+$("accform").onsubmit = ev => { ev.preventDefault(); if (!user) enter("signInWithPassword"); };
+$("accout").onclick = async ev => {
+  const a = ev.target.dataset.acc;
+  if (a === "close") $("acc").close();
+  if (a === "new") enter("signUp");
+  if (a === "sync") cloudSync();
+  if (a === "out") { setUser(null); $("acc").close(); drawAcc(); toast("Çıkış yapıldı. Listen bu cihazda duruyor."); }
+  if (a === "reset") {
+    if (!$("mail").reportValidity()) return;
+    try { await auth("sendOobCode", {requestType:"PASSWORD_RESET", email:$("mail").value.trim()}); accMsg("Bu mail kayıtlıysa şifre yenileme bağlantısı gönderildi. Gereksiz klasörüne de bak."); }
+    catch (e) { accMsg(e.message); }
+  }
+};
+$("account").onclick = () => { accMsg(""); drawAcc(); $("acc").showModal(); };
+document.addEventListener("visibilitychange", () => cloudSync());
+addEventListener("online", () => cloudSync());
+
 /* ---------- görünüm ---------- */
 function refresh() {
   renderLib();
@@ -628,11 +797,11 @@ function show(v) {
 document.querySelector("nav").onclick = ev => { if (ev.target.dataset.view) show(ev.target.dataset.view); };
 // Android uygulamasının geri tuşu
 window.appBack = () => {
-  if ($("dlg").open) { $("dlg").close(); return true; }
+  for (const d of ["dlg", "acc"]) if ($(d).open) { $(d).close(); return true; }
   if ($("lib").hidden) { show("lib"); return true; }
   return false;
 };
-renderLib(); show("lib"); sync();
+renderLib(); show("lib"); sync(); drawAcc(); cloudSync();
 // İnternetteki bir adresten açıldıysa telefona uygulama gibi eklenebilir.
 if (location.protocol !== "file:" && !window.ManhwaApp) {
   document.head.insertAdjacentHTML("beforeend", '<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-180.png">');
