@@ -2,4 +2,12 @@
 
 Okuduğum manhwaları ve kaldığım bölümü takip ettiğim site. Telefonda ana ekrana eklenince uygulama gibi açılır.
 
-Liste yalnızca kullanılan cihazın tarayıcısında durur. Katalog bilgileri [Kitsu](https://kitsu.app)'dan gelir.
+Giriş yapılınca liste Firebase'de saklanır ve yalnızca sahibinin hesabı okuyup yazabilir. Yeni hesap açma kapalıdır. Katalog bilgileri [Kitsu](https://kitsu.app)'dan gelir.
+
+## index.html değişirse
+
+Sayfa yalnızca kendi kodunu çalıştırır (Content-Security-Policy). `<script>` içi her değiştiğinde özeti yenile, yoksa site açılmaz:
+
+```
+node ozet.mjs
+```
